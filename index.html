@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI-Craft Web</title>
+    <script src="https://cloudflare.com"></script>
+    <style> body { margin: 0; overflow: hidden; } #crosshair { position: absolute; top: 50%; left: 50%; color: red; font-size: 24px; transform: translate(-50%, -50%); }</style>
+</head>
+<body>
+    <div id="crosshair">+</div>
+    <script>
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // Lighting
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(5, 10, 7.5);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // World Generation
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const blocks = [];
+        for(let x = -5; x < 5; x++) {
+            for(let z = -5; z < 5; z++) {
+                const material = new THREE.MeshLambertMaterial({ color: 0x228B22 });
+                const cube = new THREE.Mesh(geometry, material);
+                cube.position.set(x, 0, z);
+                scene.add(cube);
+                blocks.push(cube);
+            }
+        }
+
+        camera.position.set(0, 2, 5);
+
+        // Controls
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'w') camera.position.z -= 0.2;
+            if (e.key === 's') camera.position.z += 0.2;
+            if (e.key === 'a') camera.position.x -= 0.2;
+            if (e.key === 'd') camera.position.x += 0.2;
+            
+            if (e.key === 'k') { // PLACE
+                const material = new THREE.MeshLambertMaterial({ color: 0x808080 });
+                const cube = new THREE.Mesh(geometry, material);
+                cube.position.set(Math.round(camera.position.x), 0, Math.round(camera.position.z - 2));
+                scene.add(cube);
+            }
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
+from ursina import *
+from ursina.prefabs.first_person_controller import FirstPersonController
+
+app = Ursina()
+
+# --- BLOCKS & SETTINGS ---
+grass_tex, stone_tex, obsidian_tex, lava_tex = 'grass', 'stone', 'white_cube', 'shore'
+current_dimension = "Overworld"
+blocks = []
+
+def clear_world():
+    global blocks
+    for b in blocks:
+        destroy(b)
+    blocks = []
+
+def generate_overworld():
+    global current_dimension
+    current_dimension = "Overworld"
+    Sky(color=color.azure)
+    for z in range(15):
+        for x in range(15):
+            b = Voxel(position=(x,0,z), texture=grass_tex)
+            blocks.append(b)
+
+def generate_nether():
+    global current_dimension
+    current_dimension = "Nether"
+    Sky(color=color.black)
+    # Red "Hell" floor
+    for z in range(15):
+        for x in range(15):
+            # Mix of netherrack and lava
+            tex = stone_tex if random.random() > 0.2 else lava_tex
+            col = color.red if tex == stone_tex else color.orange
+            b = Voxel(position=(x,0,z), texture=tex)
+            b.color = col
+            blocks.append(b)
+    print("WELCOME TO THE NETHER")
+
+# --- CORE VOXEL CLASS ---
+class Voxel(Button):
+    def __init__(self, position=(0,0,0), texture=grass_tex):
+        super().__init__(parent=scene, position=position, model='cube', 
+                         origin_y=0.5, texture=texture, color=color.white)
+
+    def update(self):
+        # PORTAL LOGIC: If player stands on Obsidian, switch worlds
+        if self.texture == obsidian_tex and distance(self.world_position, player.world_position) < 1.5:
+            clear_world()
+            if current_dimension == "Overworld": generate_nether()
+            else: generate_overworld()
+            player.position = (5, 2, 5) # Respawn in middle
+
+    def input(self, key):
+        if self.hovered:
+            if key == 'k': # Build
+                tex = grass_tex
+                if held_keys['3']: tex = obsidian_tex # Build Obsidian for Portal
+                b = Voxel(position=self.position + mouse.normal, texture=tex)
+                if tex == obsidian_tex: b.color = color.violet
+                blocks.append(b)
+            if key == 'j': # Destroy
+                destroy(self)
+
+# --- INITIALIZE ---
+generate_overworld()
+player = FirstPersonController()
+gun = Entity(model='cube', parent=camera, position=(0.5,-0.4,1), scale=(0.1, 0.1, 0.5), color=color.black)
+
+def update():
+    if held_keys['l']: # Shoot gun
+        hit_info = raycast(camera.world_position, camera.forward, distance=20)
+        if hit_info.hit: destroy(hit_info.entity)
+
+app.run()
